@@ -1,10 +1,19 @@
 // HUD: compass strip, rotating corner radar, survival bars, mission card, inventory, contextual
-// prompt (with hold ring), toasts and the achievement banner. Pure DOM/canvas — no game logic.
+// prompt (with hold ring), toasts, radar legend and the achievement banner.
 import { T, getLang } from '../i18n.js';
 
 const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
 const wrap180 = (d) => ((d + 540) % 360) - 180;
+
+const LEGEND_SVGS = {
+  target: '<svg viewBox="0 0 20 20" width="18" height="18"><line x1="1" y1="10" x2="10" y2="10" stroke="#ffb25a" stroke-width="2" stroke-dasharray="2.5 2"/><rect x="9.5" y="5.5" width="7" height="7" transform="rotate(45 13 9)" fill="#ffb25a"/></svg>',
+  part: '<svg viewBox="0 0 20 20" width="18" height="18"><rect x="6" y="6" width="8" height="8" transform="rotate(45 10 10)" fill="#6ee7d8" stroke="#081318" stroke-width="1.4"/></svg>',
+  site: '<svg viewBox="0 0 20 20" width="18" height="18"><rect x="4" y="4" width="12" height="12" rx="2" fill="rgba(255,178,90,0.22)" stroke="#ffb25a" stroke-width="2"/><circle cx="10" cy="10" r="2.2" fill="#ffb25a"/></svg>',
+  gate: '<svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="7" fill="rgba(74,222,128,0.2)" stroke="#4ade80" stroke-width="2"/><circle cx="10" cy="10" r="3.2" fill="#4ade80"/></svg>',
+  fire: '<svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="5" fill="#ff8c32"/><circle cx="10" cy="10" r="7.5" fill="none" stroke="rgba(255,140,50,0.45)" stroke-width="1.5"/></svg>',
+  drone: '<svg viewBox="0 0 20 20" width="18" height="18"><circle cx="10" cy="10" r="7.5" fill="rgba(255,55,45,0.2)" stroke="#ff4b3e" stroke-width="1.5"/><circle cx="10" cy="10" r="2.8" fill="#ff4b3e"/></svg>',
+};
 
 export class HUD {
   constructor(map) {
@@ -16,7 +25,7 @@ export class HUD {
       prompt: $('prompt'), promptKey: $('prompt-key'), promptText: $('prompt-text'), promptRing: $('prompt-ring'),
       act: $('btn-action'), actLabel: $('btn-action-label'), actRing: $('btn-action-ring'),
       toasts: $('toasts'), ach: $('achievement'), achTitle: $('ach-title'), achPerk: $('ach-perk'),
-      badge: $('bunker-badge'), radar: $('radar'),
+      badge: $('bunker-badge'), radar: $('radar'), legendGrid: $('tut-legend-grid'),
     };
     this.stats = {};
     document.querySelectorAll('.stat').forEach((s) => { this.stats[s.dataset.stat] = { root: s, bar: s.querySelector('i'), val: s.querySelector('b'), last: -1 }; });
@@ -25,8 +34,28 @@ export class HUD {
     this.ctx = this.el.radar.getContext('2d');
     this._buildCompass();
     this._buildMapCanvas();
+    this.renderLegend();
     this.promptState = '';
     this.achTimer = null;
+  }
+
+  renderLegend() {
+    const host = this.el.legendGrid;
+    if (!host) return;
+    const items = T('legendItems');
+    if (!Array.isArray(items)) return;
+    host.innerHTML = '';
+    for (const [kind, label] of items) {
+      const row = document.createElement('div');
+      row.className = 'leg-item';
+      const sym = document.createElement('span');
+      sym.className = 'leg-sym';
+      sym.innerHTML = LEGEND_SVGS[kind] || '';
+      const txt = document.createElement('span');
+      txt.textContent = label;
+      row.append(sym, txt);
+      host.appendChild(row);
+    }
   }
 
   // ---------------------------------------------------------------- compass
@@ -99,8 +128,8 @@ export class HUD {
       g.beginPath(); g.arc(X(m.roundabout.x), Z(m.roundabout.z), m.roundabout.rOuter * S, 0, TAU); g.fill();
       g.fillStyle = '#1a2026'; g.beginPath(); g.arc(X(m.roundabout.x), Z(m.roundabout.z), m.roundabout.rIsland * S, 0, TAU); g.fill();
     }
-    // bridges
-    g.fillStyle = '#3a414a';
+    // bridges (brighter so crossings stand out clearly)
+    g.fillStyle = '#47515e';
     for (const b of m.bridges) g.fillRect(X(b.x - b.w / 2), Z(m.canal.z1 - 0.3), b.w * S, (m.canal.z2 - m.canal.z1 + 0.6) * S);
     // rails
     g.strokeStyle = '#4b4339'; g.lineWidth = 2; g.setLineDash([6, 4]);
@@ -122,13 +151,14 @@ export class HUD {
   }
 
   /**
-   * Draw the rotating radar. o = { px, pz, heading, range, dyn: [{x,z,kind,color,r}], target, route }
+   * Draw the rotating radar. o = { px, pz, heading, range, dyn: [...], target, route }
    */
   drawRadar(o) {
     const ctx = this.ctx, Wd = this.el.radar.width, C = Wd / 2, R = C - 4;
     const k = R / o.range; // px per metre
     const S = this.mapS, E = this.mapE;
     const cos = Math.cos(-o.heading), sin = Math.sin(-o.heading);
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
     const to = (x, z) => {
       const dx = x - o.px, dz = z - o.pz;
       return [(dx * cos - dz * sin) * k, (dx * sin + dz * cos) * k];
@@ -145,48 +175,104 @@ export class HUD {
     ctx.drawImage(this.mapCanvas, -(o.px + E) * S, -(o.pz + E) * S);
     ctx.restore();
     ctx.translate(C, C);
+
     // range rings
     ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1;
     [0.33, 0.66].forEach((f) => { ctx.beginPath(); ctx.arc(0, 0, R * f, 0, TAU); ctx.stroke(); });
-    // marked route
+
+    // dashed guiding route to current objective
     if (o.route && o.route.length > 1) {
-      ctx.strokeStyle = 'rgba(255,178,90,0.85)'; ctx.lineWidth = 3; ctx.setLineDash([7, 6]);
+      ctx.strokeStyle = o.gateRoute ? 'rgba(74, 222, 128, 0.92)' : 'rgba(255, 178, 90, 0.90)';
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([7, 6]);
       ctx.beginPath();
       o.route.forEach((p, i) => { const [x, y] = to(p.x, p.z); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
-      ctx.stroke(); ctx.setLineDash([]);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
+
     for (const d of o.dyn) {
-      const [x, y] = to(d.x, d.z);
-      if (x * x + y * y > (R + 20) * (R + 20)) continue;
+      let [x, y] = to(d.x, d.z);
+      const distPx = Math.hypot(x, y);
+      const clampRim = d.kind === 'part' || d.kind === 'gate' || (d.kind === 'site' && d.active);
+      if (!clampRim && distPx > R + 20) continue;
+      if (clampRim && distPx > R - 13) {
+        const s = (R - 13) / distPx;
+        x *= s; y *= s;
+      }
+
       if (d.kind === 'scan') {
         ctx.fillStyle = 'rgba(255,50,40,0.16)'; ctx.strokeStyle = 'rgba(255,60,50,0.6)'; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(x, y, d.r * k, 0, TAU); ctx.fill(); ctx.stroke();
       } else if (d.kind === 'drone') {
         ctx.fillStyle = '#ff4b3e'; ctx.beginPath(); ctx.arc(x, y, 5, 0, TAU); ctx.fill();
       } else if (d.kind === 'fire') {
-        ctx.fillStyle = 'rgba(255,140,50,0.95)'; ctx.shadowColor = '#ff8a3a'; ctx.shadowBlur = 10;
-        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+        ctx.fillStyle = 'rgba(255,140,50,0.95)';
+        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.fill();
       } else if (d.kind === 'vent') {
-        ctx.fillStyle = 'rgba(255,190,140,0.45)'; ctx.fillRect(x - 4, y - 3, 8, 6);
+        ctx.fillStyle = 'rgba(255,190,140,0.48)'; ctx.fillRect(x - 4, y - 3, 8, 6);
       } else if (d.kind === 'npc') {
-        ctx.fillStyle = d.color || '#e9ecef'; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, TAU); ctx.fill();
+        ctx.fillStyle = d.color || '#e9ecef';
+        ctx.strokeStyle = '#081018'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, y, 5, 0, TAU); ctx.fill(); ctx.stroke();
+      } else if (d.kind === 'part') {
+        // Distinct cyan-mint diamond for every uncollected mission part
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = '#6ee7d8';
+        ctx.strokeStyle = '#061217';
+        ctx.lineWidth = 2;
+        ctx.fillRect(-5.5, -5.5, 11, 11);
+        ctx.strokeRect(-5.5, -5.5, 11, 11);
+        ctx.restore();
       } else if (d.kind === 'site') {
-        ctx.strokeStyle = d.color; ctx.lineWidth = 2.5; ctx.fillStyle = d.lit ? d.color : 'transparent';
-        ctx.beginPath(); ctx.rect(x - 6, y - 6, 12, 12); if (d.lit) { ctx.globalAlpha = 0.5; ctx.fill(); ctx.globalAlpha = 1; } ctx.stroke();
+        // Assembly site / built shelter
+        const sz = d.active ? 7.5 + pulse * 1.5 : 6;
+        ctx.strokeStyle = d.lit ? '#7fd6b4' : (d.color || '#ffb25a');
+        ctx.lineWidth = d.active ? 2.8 : 2;
+        ctx.fillStyle = d.lit ? 'rgba(127, 214, 180, 0.35)' : d.active ? 'rgba(255, 178, 90, 0.28)' : 'rgba(255,255,255,0.06)';
+        ctx.beginPath(); ctx.rect(x - sz, y - sz, sz * 2, sz * 2); ctx.fill(); ctx.stroke();
+        if (d.active || d.lit) {
+          ctx.fillStyle = d.lit ? '#7fd6b4' : '#ffb25a';
+          ctx.beginPath(); ctx.arc(x, y, 2.6, 0, TAU); ctx.fill();
+        }
+      } else if (d.kind === 'gate') {
+        // Pulsing emerald portal beacon for Sector 0 Gate
+        const gr = 8 + pulse * 4;
+        ctx.strokeStyle = 'rgba(74, 222, 128, 0.85)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.arc(x, y, gr, 0, TAU); ctx.stroke();
+        ctx.fillStyle = '#4ade80';
+        ctx.beginPath(); ctx.arc(x, y, 5.2, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#d9ffe8';
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('S0', x, y - gr - 4);
       }
     }
-    // objective (clamped to the rim)
-    if (o.target) {
+
+    // Primary active objective (pulsing gold diamond, clamped to rim)
+    if (o.target && !o.gateRoute) {
       let [x, y] = to(o.target.x, o.target.z);
-      const l = Math.hypot(x, y), lim = R - 10;
+      const l = Math.hypot(x, y), lim = R - 11;
       if (l > lim) { x *= lim / l; y *= lim / l; }
+      ctx.strokeStyle = 'rgba(255, 178, 90, 0.55)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(x, y, 9 + pulse * 3.5, 0, TAU); ctx.stroke();
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = '#ffb25a'; ctx.shadowColor = '#ffb25a'; ctx.shadowBlur = 12;
-      ctx.fillRect(-6, -6, 12, 12); ctx.restore(); ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffb25a';
+      ctx.strokeStyle = '#090d12';
+      ctx.lineWidth = 1.8;
+      ctx.fillRect(-6, -6, 12, 12);
+      ctx.strokeRect(-6, -6, 12, 12);
+      ctx.restore();
     }
-    // player
+
+    // player arrow
     ctx.fillStyle = '#f4f6f8';
     ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(7, 8); ctx.lineTo(0, 4); ctx.lineTo(-7, 8); ctx.closePath(); ctx.fill();
+
     // north marker on the rim
     const [nx, ny] = [Math.sin(-o.heading) * (R - 12), -Math.cos(-o.heading) * (R - 12)];
     ctx.fillStyle = '#ffb25a'; ctx.font = '700 18px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -295,6 +381,7 @@ export class HUD {
 
   relabel() {
     this.relabelCompass();
+    this.renderLegend();
     if (this._ach) { this.el.achTitle.textContent = T(this._ach[0]); this.el.achPerk.textContent = T(this._ach[1]); }
     this._zone = this._temp = null;
     this.promptState = '';
