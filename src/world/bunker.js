@@ -1,5 +1,5 @@
-// Ending A — Sector 0: the opulent double-height underground sanctuary (28 m × 24 m × 7.8 m)
-// positioned at world (200, 0, 200). Static geometry is batched per material to keep draw calls low.
+// Ending A — Sector 0: opulent double-height underground sanctuary (28 m × 24 m × 7.8 m)
+// at world (200, 0, 200). Calibrated lighting & materials for crisp architectural contrast (no white glare).
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from '../core/merge.js';
 import { M } from '../core/materials.js';
@@ -8,20 +8,17 @@ import { mulberry32 } from '../core/util.js';
 
 const OX = 200, OZ = 200;
 const W = 28, D = 24, H = 7.8, WT = 0.35;
-const IX = W / 2 - WT / 2; // 13.825 inner wall face (x)
-const IZ = D / 2 - WT / 2; // 11.825 inner wall face (z)
+const IX = W / 2 - WT / 2;
+const IZ = D / 2 - WT / 2;
 const MEZ_Y = 4.0, MEZ_T = 0.28, MEZ_TOP = MEZ_Y + MEZ_T / 2;
-const MEZ_EDGE_Z = -IZ + 4.4; // -7.425
-const MEZ_EDGE_X = IX - 4.2; // 9.625
-const PR = 0.35; // player radius used to expand colliders
+const MEZ_EDGE_Z = -IZ + 4.4;
+const MEZ_EDGE_X = IX - 4.2;
+const PR = 0.35;
 
-// ---------------------------------------------------------------------------
-// Geometry batching: merge static pieces per material (non-indexed, pos/normal/uv only)
-// ---------------------------------------------------------------------------
 class Batch {
   constructor() { this.map = new Map(); }
   add(geo, mat, { pos = [0, 0, 0], rot = [0, 0, 0], scale = [1, 1, 1], tile = null } = {}) {
-    let g = geo.index ? geo.toNonIndexed() : geo;
+    const g = geo.index ? geo.toNonIndexed() : geo;
     const m4 = new THREE.Matrix4().compose(
       new THREE.Vector3(...pos),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)),
@@ -96,11 +93,10 @@ function plaqueTexture(text) {
 }
 
 const angleLerp = (a, b, t) => {
-  let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  const d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
   return a + d * t;
 };
 
-// ---------------------------------------------------------------------------
 export function buildBunker(scene, { createHuman } = {}) {
   const group = new THREE.Group();
   group.name = 'Sector0';
@@ -117,46 +113,44 @@ export function buildBunker(scene, { createHuman } = {}) {
   const box = (w, h, d, mat, x, y, z, tile = null, rot = [0, 0, 0]) =>
     B.add(new THREE.BoxGeometry(w, h, d), mat, { pos: [x, y, z], rot, tile });
 
-  // Unique materials -------------------------------------------------------
-  const matPlaster = new THREE.MeshStandardMaterial({ color: 0xf1ece4, roughness: 0.7 });
-  const matCove = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.25, 0.85) });
+  // Balanced materials (calibrated so large surfaces never bloom into white haze)
+  const matPlaster = new THREE.MeshStandardMaterial({ color: 0xd8cfc2, roughness: 0.82 });
+  const matCove = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.92, 0.76, 0.56) });
   const matCrystal = new THREE.MeshStandardMaterial({
-    color: 0xffffff, emissive: 0xffe6bf, emissiveIntensity: 1.4, roughness: 0.05, metalness: 0.1,
+    color: 0xfff3dc, emissive: 0xffd28a, emissiveIntensity: 0.45, roughness: 0.08, metalness: 0.15,
   });
-  const matAmber = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 0.85, 0.32) });
-  const matBottle = new THREE.MeshStandardMaterial({ color: 0x142217, roughness: 0.12, metalness: 0.25, emissive: 0x1d0d03, emissiveIntensity: 0.6 });
-  const matBottleRed = new THREE.MeshStandardMaterial({ color: 0x3a0d10, roughness: 0.12, metalness: 0.25, emissive: 0x220604, emissiveIntensity: 0.6 });
-  const matEmber = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.75, 0.2) });
+  const matAmber = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 0.52, 0.20) });
+  const matBottle = new THREE.MeshStandardMaterial({ color: 0x142217, roughness: 0.14, metalness: 0.25, emissive: 0x1d0d03, emissiveIntensity: 0.35 });
+  const matBottleRed = new THREE.MeshStandardMaterial({ color: 0x3a0d10, roughness: 0.14, metalness: 0.25, emissive: 0x220604, emissiveIntensity: 0.35 });
+  const matEmber = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.3, 0.48, 0.14) });
   const matFireBox = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9 });
-  const matPoolTile = new THREE.MeshStandardMaterial({ color: 0x2aa7ad, emissive: 0x0b5b62, emissiveIntensity: 0.55, roughness: 0.35 });
+  const matPoolTile = new THREE.MeshStandardMaterial({ color: 0x1e8388, emissive: 0x073b40, emissiveIntensity: 0.35, roughness: 0.35 });
   const matLeaf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 });
   const matBark = new THREE.MeshStandardMaterial({ color: 0x5a4636, roughness: 0.92 });
   const matSoil = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 1 });
-  const matScreenRed = new THREE.MeshStandardMaterial({ color: 0x220405, emissive: 0xff1a1a, emissiveIntensity: 1.6, roughness: 0.3 });
-  const matLedRed = new THREE.MeshStandardMaterial({ color: 0x300404, emissive: 0xff2020, emissiveIntensity: 2.0 });
+  const matScreenRed = new THREE.MeshStandardMaterial({ color: 0x220405, emissive: 0xff1a1a, emissiveIntensity: 1.15, roughness: 0.3 });
+  const matLedRed = new THREE.MeshStandardMaterial({ color: 0x300404, emissive: 0xff2020, emissiveIntensity: 1.35 });
   const matSteelGate = new THREE.MeshStandardMaterial({ color: 0x23272d, metalness: 0.85, roughness: 0.32 });
   const matDomeBlack = new THREE.MeshStandardMaterial({ color: 0x121316, metalness: 0.6, roughness: 0.3 });
 
-  // 1. Floor (veined marble, 3 m tiles) with a sunken pool cut-out ----------
+  // 1. Veined marble floor with sunken pool cut-out
   const POOL = { x0: -3.1, x1: 3.1, z0: -4.6, z1: -0.4 };
   {
     const fs = new THREE.Shape();
     fs.moveTo(-W / 2, -D / 2); fs.lineTo(W / 2, -D / 2); fs.lineTo(W / 2, D / 2); fs.lineTo(-W / 2, D / 2); fs.closePath();
     const hole = new THREE.Path();
-    // Shape y maps to world -z after rotateX(-PI/2)
     hole.moveTo(POOL.x0, -POOL.z1); hole.lineTo(POOL.x1, -POOL.z1); hole.lineTo(POOL.x1, -POOL.z0); hole.lineTo(POOL.x0, -POOL.z0); hole.closePath();
     fs.holes.push(hole);
     const fg = new THREE.ExtrudeGeometry(fs, { depth: 0.2, bevelEnabled: false });
     fg.rotateX(-Math.PI / 2);
     fg.translate(0, -0.2, 0);
     B.add(fg, M.marble, { tile: 3.0 });
-    // Black marble border inlay band around the room
     [[0, -IZ + 0.6, W - 1.2, 0.12], [0, IZ - 0.6, W - 1.2, 0.12], [-IX + 0.6, 0, 0.12, D - 1.2], [IX - 0.6, 0, 0.12, D - 1.2]].forEach(([x, z, w, d]) => {
       box(w, 0.006, d, M.brass, x, 0.003, z);
     });
   }
 
-  // 2. Ceiling with warm light coves -----------------------------------------
+  // 2. Ceiling with warm coves
   box(W, 0.2, D, matPlaster, 0, H + 0.1, 0);
   [-7.5, 0, 7.5].forEach((cx) => {
     box(1.4, 0.06, D - 5, matCove, cx, H - 0.03, 1.5);
@@ -164,7 +158,7 @@ export function buildBunker(scene, { createHuman } = {}) {
   });
   box(W - 1, 0.05, 0.9, matCove, 0, H - 0.03, -IZ + 0.6);
 
-  // 3. Fluted walnut walls with brushed brass inlays --------------------------
+  // 3. Fluted walnut walls with brass inlays
   box(W, H, WT, M.walnutFluted, 0, H / 2, -D / 2, 2.5);
   box(W, H, WT, M.walnutFluted, 0, H / 2, D / 2, 2.5);
   box(WT, H, D, M.walnutFluted, -W / 2, H / 2, 0, 2.5);
@@ -177,7 +171,6 @@ export function buildBunker(scene, { createHuman } = {}) {
     if (!(z > -2.5 && z < 4.5)) box(0.03, H - 0.6, 0.05, M.brass, -IX + 0.015, H / 2, z);
     if (!(z > -2.5 && z < 4.5)) box(0.03, H - 0.6, 0.05, M.brass, IX - 0.015, H / 2, z);
   }
-  // Skirting (black marble) and brass datum band above the mezzanine
   box(W - 0.7, 0.16, 0.04, M.marbleDark, 0, 0.08, -IZ + 0.02);
   box(W - 0.7, 0.16, 0.04, M.marbleDark, 0, 0.08, IZ - 0.02);
   box(0.04, 0.16, D - 0.7, M.marbleDark, -IX + 0.02, 0.08, 0);
@@ -187,7 +180,7 @@ export function buildBunker(scene, { createHuman } = {}) {
   box(0.04, 0.05, D - 0.7, M.brass, -IX + 0.03, 5.4, 0);
   box(0.04, 0.05, D - 0.7, M.brass, IX - 0.03, 5.4, 0);
 
-  // 4. Fluted marble columns with brass capitals ------------------------------
+  // 4. Fluted marble columns with brass capitals
   const COLS = [[-8.5, -5.5], [8.5, -5.5], [-8.5, 5.5], [8.5, 5.5]];
   {
     const colGeo = new THREE.CylinderGeometry(0.42, 0.46, H - 0.9, 64, 1);
@@ -212,9 +205,8 @@ export function buildBunker(scene, { createHuman } = {}) {
     });
   }
 
-  // 5. Grand multi-ring brass chandelier with crystal drops ------------------
+  // 5. Multi-ring brass chandelier
   const chandelier = new THREE.Group();
-  chandelier.position.set(0, 0, 0);
   {
     const crystals = [];
     const drop = new THREE.OctahedronGeometry(0.045, 0);
@@ -225,7 +217,6 @@ export function buildBunker(scene, { createHuman } = {}) {
     rings.forEach(([r, y], ri) => {
       B.add(new THREE.TorusGeometry(r, 0.05, 10, 72), M.brass, { pos: [0, y, 0], rot: [Math.PI / 2, 0, 0] });
       B.add(new THREE.TorusGeometry(r, 0.018, 6, 72), matCove, { pos: [0, y - 0.05, 0], rot: [Math.PI / 2, 0, 0] });
-      // Radial spokes back to the stem
       const spokes = 6 + ri * 2;
       for (let s = 0; s < spokes; s++) {
         const a = (s / spokes) * Math.PI * 2;
@@ -243,35 +234,30 @@ export function buildBunker(scene, { createHuman } = {}) {
         }
       }
     });
-    // Central cascade
     for (let i = 0; i < 40; i++) {
       const a = rand() * Math.PI * 2, rr = Math.sqrt(rand()) * 0.5;
       const g = drop.clone(); g.scale(1.2, 2.6, 1.2);
       g.translate(Math.cos(a) * rr, 5.2 - rand() * 0.6, Math.sin(a) * rr);
       crystals.push(g);
     }
-    const crystalMesh = new THREE.Mesh(mergeGeometries(crystals, false), matCrystal);
-    chandelier.add(crystalMesh);
+    chandelier.add(new THREE.Mesh(mergeGeometries(crystals, false), matCrystal));
   }
   group.add(chandelier);
 
-  // 6. Glass mezzanine (N, W, E) at y = 4.0 with brass handrails --------------
+  // 6. Glass mezzanine & stair
   box(W - 0.7, MEZ_T, 4.4, M.marble, 0, MEZ_Y, -IZ + 2.2, 3.0);
   const sideLen = IZ - MEZ_EDGE_Z;
   const sideCz = (IZ + MEZ_EDGE_Z) / 2;
   box(4.2, MEZ_T, sideLen, M.marble, -IX + 2.1, MEZ_Y, sideCz, 3.0);
   box(4.2, MEZ_T, sideLen, M.marble, IX - 2.1, MEZ_Y, sideCz, 3.0);
-  // Brass fascia bands
   box(2 * MEZ_EDGE_X, 0.3, 0.04, M.brass, 0, MEZ_Y, MEZ_EDGE_Z + 0.02);
   box(0.04, 0.3, sideLen, M.brass, -MEZ_EDGE_X - 0.02, MEZ_Y, sideCz);
   box(0.04, 0.3, sideLen, M.brass, MEZ_EDGE_X + 0.02, MEZ_Y, sideCz);
-  // Soffit downlights
   for (let x = -12; x <= 12; x += 2) B.add(new THREE.CircleGeometry(0.07, 16), matCove, { pos: [x, MEZ_Y - MEZ_T / 2 - 0.005, -9.6], rot: [Math.PI / 2, 0, 0] });
   for (let z = -5; z <= 10; z += 2.5) {
     B.add(new THREE.CircleGeometry(0.07, 16), matCove, { pos: [-11.7, MEZ_Y - MEZ_T / 2 - 0.005, z], rot: [Math.PI / 2, 0, 0] });
     B.add(new THREE.CircleGeometry(0.07, 16), matCove, { pos: [11.7, MEZ_Y - MEZ_T / 2 - 0.005, z], rot: [Math.PI / 2, 0, 0] });
   }
-  // Glass balustrades + handrails
   const railY = MEZ_TOP + 1.05;
   const balustrade = (x0, z0, x1, z1) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
@@ -284,16 +270,12 @@ export function buildBunker(scene, { createHuman } = {}) {
   balustrade(-MEZ_EDGE_X, MEZ_EDGE_Z, MEZ_EDGE_X, MEZ_EDGE_Z);
   balustrade(-MEZ_EDGE_X, MEZ_EDGE_Z, -MEZ_EDGE_X, IZ - 0.05);
   balustrade(MEZ_EDGE_X, MEZ_EDGE_Z, MEZ_EDGE_X, 10.55);
-  // Slim brass-clad posts under the mezzanine corners
   [[-MEZ_EDGE_X, MEZ_EDGE_Z], [MEZ_EDGE_X, MEZ_EDGE_Z]].forEach(([x, z]) => {
     B.add(new THREE.CylinderGeometry(0.09, 0.09, MEZ_Y - MEZ_T / 2, 16), M.brass, { pos: [x, (MEZ_Y - MEZ_T / 2) / 2, z] });
     addCol(x - 0.12, x + 0.12, z - 0.12, z + 0.12);
   });
-
-  // Stair: south wall, rising east from x 4.6 (floor) to the east mezzanine
   {
-    const steps = 20, run = (MEZ_EDGE_X - 4.6) / steps, rise = MEZ_TOP / steps;
-    const zc = IZ - 0.55;
+    const steps = 20, run = (MEZ_EDGE_X - 4.6) / steps, rise = MEZ_TOP / steps, zc = IZ - 0.55;
     for (let i = 0; i < steps; i++) {
       const x = 4.6 + (i + 0.5) * run, y = (i + 1) * rise;
       box(run + 0.02, 0.05, 1.05, M.walnut, x, y - 0.025, zc, 2.5);
@@ -302,22 +284,20 @@ export function buildBunker(scene, { createHuman } = {}) {
     const len = Math.hypot(MEZ_EDGE_X - 4.6, MEZ_TOP);
     const ang = Math.atan2(MEZ_TOP, MEZ_EDGE_X - 4.6);
     B.add(new THREE.BoxGeometry(len, 0.16, 1.05), M.marbleDark, { pos: [4.6 + (MEZ_EDGE_X - 4.6) / 2, MEZ_TOP / 2 - 0.16, zc], rot: [0, 0, ang] });
-    // Balusters + sloped brass handrail along the open side
     const zr = zc - 0.55;
     for (let i = 0; i <= steps; i += 4) {
-      const x = 4.6 + i * run, y = i * rise;
-      B.add(new THREE.CylinderGeometry(0.018, 0.018, 1.0, 8), M.brass, { pos: [x, y + 0.5, zr] });
+      B.add(new THREE.CylinderGeometry(0.018, 0.018, 1.0, 8), M.brass, { pos: [4.6 + i * run, i * rise + 0.5, zr] });
     }
     B.add(rodGeo(new THREE.Vector3(4.6, 1.0, zr), new THREE.Vector3(MEZ_EDGE_X, MEZ_TOP + 1.0, zr), 0.03, 12), M.brass);
     addCol(4.4, MEZ_EDGE_X + 0.2, IZ - 1.15, IZ);
   }
 
-  // 7. Alpine daylight window (north wall, under the mezzanine) --------------
+  // 7. Alpine daylight window (crisp natural exposure, zero bloom bleed)
   {
     const wz = -IZ;
     const screen = new THREE.Mesh(
       new THREE.PlaneGeometry(10.2, 3.2),
-      new THREE.MeshBasicMaterial({ map: TEX.alpine, color: new THREE.Color(1.45, 1.45, 1.45), fog: false }),
+      new THREE.MeshBasicMaterial({ map: TEX.alpine, color: new THREE.Color(0.88, 0.90, 0.94), fog: false }),
     );
     screen.position.set(0, 1.95, wz + 0.04);
     group.add(screen);
@@ -327,19 +307,18 @@ export function buildBunker(scene, { createHuman } = {}) {
     box(10.8, 0.06, 0.4, M.marbleDark, 0, 0.24, wz + 0.2);
   }
 
-  // 8. Sunken reflection pool + travertine rim + stepping stones + indoor trees
+  // 8. Sunken reflection pool + indoor sculptural trees
   const waterNormal = TEX.waterNormal.clone();
   waterNormal.wrapS = waterNormal.wrapT = THREE.RepeatWrapping;
   waterNormal.repeat.set(2.5, 1.7);
   waterNormal.needsUpdate = true;
   const matWater = new THREE.MeshStandardMaterial({
-    color: 0x1b8f97, emissive: 0x0c5f68, emissiveIntensity: 0.6, normalMap: waterNormal,
-    normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.04, metalness: 0.15, envMapIntensity: 1.5,
-    transparent: true, opacity: 0.9,
+    color: 0x136e75, emissive: 0x073b40, emissiveIntensity: 0.35, normalMap: waterNormal,
+    normalScale: new THREE.Vector2(0.35, 0.35), roughness: 0.06, metalness: 0.15, envMapIntensity: 0.9,
+    transparent: true, opacity: 0.92,
   });
   {
-    const pw = POOL.x1 - POOL.x0, pd = POOL.z1 - POOL.z0, pcz = (POOL.z0 + POOL.z1) / 2;
-    const depth = 0.55;
+    const pw = POOL.x1 - POOL.x0, pd = POOL.z1 - POOL.z0, pcz = (POOL.z0 + POOL.z1) / 2, depth = 0.55;
     box(pw, 0.04, pd, matPoolTile, 0, -depth, pcz);
     box(pw, depth, 0.04, matPoolTile, 0, -depth / 2, POOL.z0 + 0.02);
     box(pw, depth, 0.04, matPoolTile, 0, -depth / 2, POOL.z1 - 0.02);
@@ -349,7 +328,6 @@ export function buildBunker(scene, { createHuman } = {}) {
     water.rotation.x = -Math.PI / 2;
     water.position.set(0, -0.12, pcz);
     group.add(water);
-    // Travertine coping
     const c = 0.32;
     box(pw + 2 * c, 0.04, c, M.travertine, 0, 0.02, POOL.z0 - c / 2, 2.5);
     box(pw + 2 * c, 0.04, c, M.travertine, 0, 0.02, POOL.z1 + c / 2, 2.5);
@@ -358,7 +336,6 @@ export function buildBunker(scene, { createHuman } = {}) {
     [-1.7, -0.55, 0.6, 1.75].forEach((sx, i) => box(0.78, depth + 0.03, 0.78, M.travertine, sx, -depth / 2 + 0.015, pcz + (i % 2 ? 0.25 : -0.25), 2.5));
     addCol(POOL.x0 - c, POOL.x1 + c, POOL.z0 - c, POOL.z1 + c);
 
-    // Planters + sculptural indoor trees
     [[-4.4, pcz], [4.4, pcz]].forEach(([px, pz], ti) => {
       box(1.4, 0.75, 1.4, M.travertine, px, 0.375, pz, 2.5);
       box(1.24, 0.02, 1.24, matSoil, px, 0.74, pz);
@@ -371,10 +348,8 @@ export function buildBunker(scene, { createHuman } = {}) {
         new THREE.Vector3(px - lean * 0.08, 2.5, pz - 0.06),
         new THREE.Vector3(px + lean * 0.18, 3.3, pz + 0.04),
       ];
-      const trunk = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(trunkPts), 24, 0.09, 10, false), matBark);
-      group.add(trunk);
-      const blobs = [];
-      const tips = [];
+      group.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(trunkPts), 24, 0.09, 10, false), matBark));
+      const blobs = [], tips = [];
       for (let b = 0; b < 5; b++) {
         const a = (b / 5) * Math.PI * 2 + tr();
         const from = trunkPts[2].clone().lerp(trunkPts[3], tr() * 0.8);
@@ -386,6 +361,7 @@ export function buildBunker(scene, { createHuman } = {}) {
       tips.push(trunkPts[3].clone().add(new THREE.Vector3(0, 0.6, 0)));
       const col = new THREE.Color();
       tips.forEach((tip, i) => {
+        if (i > 6) return;
         for (let k = 0; k < 3; k++) {
           let g = new THREE.IcosahedronGeometry(0.42 + tr() * 0.28, 2);
           g.deleteAttribute('uv'); g.deleteAttribute('normal');
@@ -398,19 +374,18 @@ export function buildBunker(scene, { createHuman } = {}) {
           }
           g.translate(tip.x + (tr() - 0.5) * 0.5, tip.y + (k - 1) * 0.22 + (tr() - 0.5) * 0.2, tip.z + (tr() - 0.5) * 0.5);
           g.computeVertexNormals();
-          col.setHSL(0.27 + tr() * 0.06, 0.38 + tr() * 0.15, 0.2 + tr() * 0.1 + k * 0.03);
+          col.setHSL(0.27 + tr() * 0.06, 0.42 + tr() * 0.14, 0.22 + tr() * 0.08 + k * 0.025);
           const colors = new Float32Array(p.count * 3);
           for (let v = 0; v < p.count; v++) { colors[v * 3] = col.r; colors[v * 3 + 1] = col.g; colors[v * 3 + 2] = col.b; }
           g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
           blobs.push(g);
         }
-        if (i > 6) return;
       });
       group.add(new THREE.Mesh(mergeGeometries(blobs, false), matLeaf));
     });
   }
 
-  // 9. Cream velvet curved lounge + black marble table + linear fireplace ---
+  // 9. Curved velvet lounge + coffee table + linear fireplace
   const LX = -9.2, LZ = 1.0;
   {
     const a0 = -1.95, a1 = 1.95;
@@ -423,15 +398,12 @@ export function buildBunker(scene, { createHuman } = {}) {
     const plinth = new THREE.ExtrudeGeometry(arcShape(1.65, 2.4, a0, a1, 48), { depth: 0.12, bevelEnabled: false, curveSegments: 48 });
     plinth.rotateX(-Math.PI / 2);
     B.add(plinth, M.marbleDark, { pos: [LX, 0.0, LZ] });
-    // Seat cushion seams
     for (let s = 1; s < 5; s++) {
       const a = a0 + ((a1 - a0) * s) / 5;
       B.add(new THREE.BoxGeometry(0.8, 0.02, 0.02), M.brass, { pos: [LX + Math.cos(a) * 1.92, 0.5, LZ - Math.sin(a) * 1.92], rot: [0, a, 0] });
     }
-    // Round black marble coffee table
     B.add(new THREE.CylinderGeometry(0.72, 0.72, 0.06, 48), M.marbleDark, { pos: [LX - 0.1, 0.4, LZ] });
     B.add(new THREE.CylinderGeometry(0.45, 0.5, 0.37, 32), M.brass, { pos: [LX - 0.1, 0.185, LZ] });
-    // Glassware + decanter
     const glassProfile = [[0, 0], [0.035, 0], [0.035, 0.005], [0.005, 0.012], [0.004, 0.09], [0.028, 0.1], [0.042, 0.14], [0.038, 0.19], [0.036, 0.2]].map(([x, y]) => new THREE.Vector2(x, y));
     const glassGeo = new THREE.LatheGeometry(glassProfile, 16);
     [[-0.35, 0.2], [0.2, -0.3], [0.3, 0.32]].forEach(([gx, gz]) => B.add(glassGeo.clone(), M.glass, { pos: [LX - 0.1 + gx, 0.43, LZ + gz] }));
@@ -440,7 +412,6 @@ export function buildBunker(scene, { createHuman } = {}) {
     B.add(new THREE.CylinderGeometry(0.085, 0.085, 0.1, 20), matAmber, { pos: [LX - 0.2, 0.5, LZ - 0.05] });
     addCol(LX - 1.0, LX + 2.6, LZ - 2.55, LZ + 2.55);
   }
-  // Fireplace on the west wall (book-matched black marble feature wall)
   const flames = [];
   {
     const fx = -IX;
@@ -464,7 +435,7 @@ export function buildBunker(scene, { createHuman } = {}) {
     addCol(fx, fx + 0.75, LZ - 2.2, LZ + 2.2);
   }
 
-  // 10. Backlit amber wine wall + bar counter (east) -------------------------
+  // 10. Backlit amber wine wall + bar counter
   const BX = 9.5, BZ = 1.0;
   {
     box(1.1, 1.05, 5.2, M.marbleDark, BX, 0.525, BZ, 3.0);
@@ -500,7 +471,7 @@ export function buildBunker(scene, { createHuman } = {}) {
     addCol(wx - 0.45, wx, BZ - 2.6, BZ + 2.6);
   }
 
-  // 11. Art gallery on the south wall with picture lights -----------------
+  // 11. Art gallery on south wall
   [[-9.4, 2.6, 1.8, 3], [-4.8, 2.6, 1.8, 8], [3.25, 1.6, 2.2, 5]].forEach(([ax, w, h, seed]) => {
     const z = IZ;
     box(w + 0.16, h + 0.16, 0.06, M.brass, ax, 2.4, z - 0.03);
@@ -512,8 +483,7 @@ export function buildBunker(scene, { createHuman } = {}) {
     box(w * 0.55, 0.01, 0.05, matCove, ax, 2.4 + h / 2 + 0.22, z - 0.14);
   });
 
-  // 12. Locked red biometric exit gate (south wall centre) ------------------
-  const gateLeds = [];
+  // 12. Locked red biometric exit gate
   let scanLine = null;
   {
     const z = IZ;
@@ -528,26 +498,23 @@ export function buildBunker(scene, { createHuman } = {}) {
       const led = new THREE.Mesh(ledGeo[i], matLedRed);
       led.position.set(x, y, z - 0.31);
       group.add(led);
-      gateLeds.push(led);
     });
-    // Biometric scanner panel beside the gate
     box(0.34, 0.5, 0.06, matSteelGate, 2.15, 1.35, z - 0.03);
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.32), matScreenRed);
     screen.position.set(2.15, 1.38, z - 0.065);
     screen.rotation.y = Math.PI;
     group.add(screen);
-    scanLine = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.012), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.5, 0.4, 0.4) }));
+    scanLine = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.012), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.8, 0.32, 0.32) }));
     scanLine.position.set(2.15, 1.38, z - 0.068);
     scanLine.rotation.y = Math.PI;
     group.add(scanLine);
-    // Plaque above
     const plaque = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.5), new THREE.MeshStandardMaterial({ map: plaqueTexture('СЕКТОР 0 · SECTOR 0'), roughness: 0.4, metalness: 0.3 }));
     plaque.position.set(0, 3.75, z - 0.02);
     plaque.rotation.y = Math.PI;
     group.add(plaque);
   }
 
-  // 13. Security camera domes tracking the player ---------------------------
+  // 13. Security camera domes tracking the player
   const domes = [];
   [
     [-11.2, MEZ_Y - MEZ_T / 2, -3], [11.2, MEZ_Y - MEZ_T / 2, 5], [0, MEZ_Y - MEZ_T / 2, -9.0],
@@ -567,7 +534,7 @@ export function buildBunker(scene, { createHuman } = {}) {
     domes.push(eye);
   });
 
-  // 14. Lights (6 point lights, no shadows) ---------------------------------
+  // 14. Calibrated architectural lighting (warm luxury without white bloom washout)
   const lights = [];
   const addLight = (color, intensity, dist, x, y, z) => {
     const l = new THREE.PointLight(color, intensity, dist, 2);
@@ -578,23 +545,23 @@ export function buildBunker(scene, { createHuman } = {}) {
     lights.push(l);
     return l;
   };
-  addLight(0xffdcae, 75, 34, 0, 5.0, 0);
-  addLight(0xcfe4ff, 26, 16, 0, 2.2, -9.6);
-  const fireLight = addLight(0xff8a3c, 14, 10, -IX + 1.4, 1.0, LZ);
-  addLight(0xffa44a, 12, 10, IX - 1.6, 2.2, BZ);
-  addLight(0x3fd2d6, 5, 7, 0, 0.25, -2.5);
-  addLight(0xffe2b8, 32, 18, 0, 5.6, 8.0);
+  addLight(0xffd6a4, 18, 30, 0, 5.2, 0);
+  addLight(0xcfe4ff, 6.5, 15, 0, 2.2, -9.6);
+  const fireLight = addLight(0xff8a3c, 9, 11, -IX + 1.4, 1.0, LZ);
+  addLight(0xffa44a, 8, 11, IX - 1.6, 2.2, BZ);
+  addLight(0x3fd2d6, 4, 8, 0, 0.25, -2.5);
+  addLight(0xffe0b5, 9, 18, 0, 5.4, 8.0);
 
   B.build(group);
 
-  // 15. Elite guests ---------------------------------------------------------
+  // 15. Elite guests
   const guests = [];
   const specs = [
     { x: -5.7, z: 3.7, partner: [-4.4, 2.7], coat: 0x2a2c31, female: false, floor: true },
-    { x: -4.4, z: 2.7, partner: [-5.7, 3.7], coat: 0xe8e2d6, female: true, floor: true },
+    { x: -4.4, z: 2.7, partner: [-5.7, 3.7], coat: 0xd8cfc2, female: true, floor: true },
     { x: 6.2, z: 0.0, partner: [6.7, 1.8], coat: 0xb8925e, female: true, floor: true },
     { x: 6.7, z: 1.8, partner: [6.2, 0.0], coat: 0x2a2c31, female: false, floor: true },
-    { x: 3.4, z: 6.4, partner: [0, -2.5], coat: 0xe8e2d6, female: false, floor: true },
+    { x: 3.4, z: 6.4, partner: [0, -2.5], coat: 0xd4cbbd, female: false, floor: true },
     { x: -5.0, z: -8.1, y: MEZ_TOP, coat: 0x2a2c31, female: true, floor: false },
     { x: 4.6, z: -8.1, y: MEZ_TOP, coat: 0xb8925e, female: false, floor: false },
   ];
@@ -619,7 +586,6 @@ export function buildBunker(scene, { createHuman } = {}) {
   scene.add(group);
   setActive(false);
 
-  // Walkable interior bounds (world), with player radius subtracted
   const bounds = { minX: OX - IX + 0.4, maxX: OX + IX - 0.4, minZ: OZ - IZ + 0.4, maxZ: OZ + IZ - 0.4 };
   const spawn = new THREE.Vector3(OX, 0, OZ + IZ - 1.6);
   const gate = new THREE.Vector3(OX, 0, OZ + IZ - 0.2);
@@ -633,7 +599,7 @@ export function buildBunker(scene, { createHuman } = {}) {
   };
 
   let lastShun = -100;
-  const setAct = (h, a) => { if (typeof h.setAction === 'function') { try { h.setAction(a); } catch (e) { /* optional */ } } };
+  const setAct = (h, a) => { if (typeof h.setAction === 'function') { try { h.setAction(a); } catch { /* optional */ } } };
 
   function update(dt, timeSec, playerPos, onShun) {
     if (!group.userData.active) return;
@@ -641,7 +607,6 @@ export function buildBunker(scene, { createHuman } = {}) {
     waterNormal.offset.x = (waterNormal.offset.x + dt * 0.012) % 1;
     waterNormal.offset.y = (waterNormal.offset.y + dt * 0.007) % 1;
 
-    // Fireplace flames + flicker
     flames.forEach((f, i) => {
       const s = 0.85 + 0.25 * Math.sin(t * 9 + f.phase) + 0.12 * Math.sin(t * 23 + i * 2.1);
       f.mesh.scale.set(1, s, 1);
@@ -649,10 +614,9 @@ export function buildBunker(scene, { createHuman } = {}) {
     });
     fireLight.intensity = fireLight.userData.base * (0.85 + 0.1 * Math.sin(t * 13) + 0.07 * Math.sin(t * 29 + 1));
 
-    // Gate LEDs + scanner pulse
     const pulse = 0.5 + 0.5 * Math.sin(t * 3.2);
-    matLedRed.emissiveIntensity = 0.8 + pulse * 2.4;
-    matScreenRed.emissiveIntensity = 0.7 + pulse * 1.4;
+    matLedRed.emissiveIntensity = 0.7 + pulse * 1.4;
+    matScreenRed.emissiveIntensity = 0.65 + pulse * 0.9;
     if (scanLine) scanLine.position.y = 1.38 + Math.sin(t * 2.4) * 0.14;
 
     if (!playerPos) return;
@@ -673,7 +637,7 @@ export function buildBunker(scene, { createHuman } = {}) {
           if (!blocked(r.position.x + mx, r.position.z)) { r.position.x += mx; moved = true; }
           if (!blocked(r.position.x, r.position.z + mz)) { r.position.z += mz; moved = true; }
           if (moved) speed = sp;
-          targetYaw = Math.atan2(nx, nz); // turn their back to the player
+          targetYaw = Math.atan2(nx, nz);
           if (g.mode !== 'shun') { g.mode = 'shun'; setAct(g.h, 'idle'); }
           g.calm = 0;
           if (t - lastShun > 4 && typeof onShun === 'function') { lastShun = t; onShun(); }
@@ -692,17 +656,15 @@ export function buildBunker(scene, { createHuman } = {}) {
           }
         }
       } else {
-        // Mezzanine observers watch the player over the glass rail
         targetYaw = Math.atan2(px - r.position.x, pz - r.position.z);
       }
       g.yaw = angleLerp(g.yaw, targetYaw, 1 - Math.exp(-5 * dt));
       r.rotation.y = g.yaw;
-      try { g.h.update(dt, speed, t); } catch (e) { /* keep bunker running */ }
+      try { g.h.update(dt, speed, t); } catch { /* keep bunker running */ }
     }
   }
 
   function setActive(on) {
-    // Lights stay in the scene (constant light count = no shader recompiles); only intensity changes.
     group.visible = true;
     group.userData.active = !!on;
     lights.forEach((l) => { l.intensity = on ? l.userData.base : 0; });
