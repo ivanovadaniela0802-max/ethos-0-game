@@ -1,6 +1,6 @@
 // ETHOS 0 — entry point and game loop.
-// Renderer + post (PCF soft shadows, PMREM reflections, ACES, bloom), intro flyover, survival
-// stats, scavenging, branching dialogues, three missions with achievements and both endings.
+// Renderer + post (PCF shadows, PMREM reflections, ACES, desktop bloom / mobile direct fast-path),
+// intro flyover, survival stats, scavenging, branching dialogues, three missions with achievements & both endings.
 import '../style.css';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -11,7 +11,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 import { T, getLang, setLang, onLang } from '../i18n.js';
 import { Input } from '../input.js';
-import { initTextures, loadingManager, TEX } from '../core/textures.js';
+import { initTextures, loadingManager } from '../core/textures.js';
 import { initMaterials } from '../core/materials.js';
 import { LightManager } from '../core/lights.js';
 import { staticBatch } from '../core/batch.js';
@@ -28,17 +28,26 @@ const DEBUG = /[?&]debug\b/.test(location.search);
 const TOUCH = isTouchDevice();
 if (TOUCH) document.body.classList.add('touch');
 
+// Unlock Web Audio on the very first user gesture anywhere on the page
+['pointerdown', 'touchstart', 'keydown'].forEach((ev) => {
+  window.addEventListener(ev, () => audio.unlock(), { once: true, passive: true });
+});
+
 // =============================================================================
 // Renderer, scene, camera, post-processing
 // =============================================================================
 const canvas = $('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !TOUCH, powerPreference: 'high-performance', stencil: false });
 renderer.info.autoReset = false;
-const PR = Math.min(window.devicePixelRatio || 1, 1.5);
+const PR = Math.min(window.devicePixelRatio || 1, TOUCH ? 1.1 : 1.5);
 renderer.setPixelRatio(PR);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap; // r18x: PCF + shadow.radius gives soft edges
+renderer.shadowMap.type = THREE.PCFShadowMap;
+if (TOUCH) {
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+}
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -52,12 +61,18 @@ const camera = new THREE.PerspectiveCamera(TOUCH ? 72 : 68, window.innerWidth / 
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-const composer = new EffectComposer(renderer);
-composer.setPixelRatio(PR);
-composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.5, 0.55, 0.86);
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
+// Phones use direct ACES hardware rendering (2-3x faster on mobile GPUs); desktop uses EffectComposer + Bloom
+const usePost = !TOUCH;
+let composer = null;
+let bloom = null;
+if (usePost) {
+  composer = new EffectComposer(renderer);
+  composer.setPixelRatio(PR);
+  composer.addPass(new RenderPass(scene, camera));
+  bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.46, 0.52, 0.86);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+}
 
 initTextures(renderer);
 initMaterials();
@@ -84,14 +99,14 @@ const skyFS = `varying vec3 vP; uniform float uBright;
     gl_FragColor = vec4(c * uBright, 1.0);
   }`;
 const skyMat = new THREE.ShaderMaterial({ vertexShader: skyVS, fragmentShader: skyFS, uniforms: { uBright: { value: 1 } }, side: THREE.BackSide, depthWrite: false, fog: false });
-const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 40, 20), skyMat);
+const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), skyMat);
 sky.renderOrder = -10;
 sky.frustumCulled = false;
 scene.add(sky);
 
 function makeCityEnv() {
   const s = new THREE.Scene();
-  const m = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({ vertexShader: skyVS.replace('p.xyww', 'p'), fragmentShader: skyFS, uniforms: { uBright: { value: 2.2 } }, side: THREE.BackSide }));
+  const m = new THREE.Mesh(new THREE.SphereGeometry(50, 24, 14), new THREE.ShaderMaterial({ vertexShader: skyVS.replace('p.xyww', 'p'), fragmentShader: skyFS, uniforms: { uBright: { value: 2.2 } }, side: THREE.BackSide }));
   s.add(m);
   const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.8, 1.1) });
   for (let i = 0; i < 14; i++) {
@@ -101,7 +116,7 @@ function makeCityEnv() {
     s.add(p);
   }
   const winMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.8, 0.35) });
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 24; i++) {
     const a = Math.random() * Math.PI * 2;
     const p = new THREE.Mesh(new THREE.PlaneGeometry(2, 2.6), winMat);
     p.position.set(Math.cos(a) * 40, 4 + Math.random() * 18, Math.sin(a) * 40);
@@ -115,29 +130,29 @@ const envBunker = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environment = envCity;
 scene.environmentIntensity = 0.55;
 
-// Lights: soft night hemisphere + cold moonlight with soft shadows that follow the player
+// Lights: soft night hemisphere + cold moonlight with shadows that follow the player
 const hemi = new THREE.HemisphereLight(0x46587a, 0x1d1712, 0.55);
 scene.add(hemi);
 const moon = new THREE.DirectionalLight(0xa9bddf, 0.62);
 moon.castShadow = true;
-moon.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
-const SC = 30;
-Object.assign(moon.shadow.camera, { left: -SC, right: SC, top: SC, bottom: -SC, near: 1, far: 140 });
-moon.shadow.bias = -0.0004;
+moon.shadow.mapSize.set(TOUCH ? 512 : 2048, TOUCH ? 512 : 2048);
+const SC = TOUCH ? 24 : 30;
+Object.assign(moon.shadow.camera, { left: -SC, right: SC, top: SC, bottom: -SC, near: 1, far: 130 });
+moon.shadow.bias = -0.0005;
 moon.shadow.normalBias = 0.035;
-moon.shadow.radius = 3;
+moon.shadow.radius = TOUCH ? 1 : 3;
 scene.add(moon, moon.target);
 const MOON_DIR = new THREE.Vector3(-0.45, 0.85, -0.55).normalize();
 
-// Personal flashlight (always in the scene, intensity toggled → no shader recompiles)
+// Personal flashlight (always in the scene, intensity toggled -> no shader recompiles)
 const flash = new THREE.SpotLight(0xfff0d8, 0, 30, 0.42, 0.5, 1.4);
 flash.position.set(0.18, -0.12, 0);
 flash.target.position.set(0, -0.6, -6);
 camera.add(flash, flash.target);
 
-const lights = new LightManager(scene, TOUCH ? 8 : 12);
-const fx = new SpriteFX(scene, { budget: TOUCH ? 220 : 340 });
-const snow = createSnow(scene, TOUCH ? 1100 : 2000);
+const lights = new LightManager(scene, TOUCH ? 6 : 12);
+const fx = new SpriteFX(scene, { budget: TOUCH ? 120 : 340 });
+const snow = createSnow(scene, TOUCH ? 600 : 2000);
 
 // =============================================================================
 // World
@@ -160,7 +175,29 @@ scene.add(playerModel.root);
 playerModel.root.visible = false;
 if (DEBUG) console.info('[ETHOS 0] player height', playerModel.height, 'measured', playerModel.measuredHeight.toFixed(3));
 
-// Diegetic proximity markers (only within ~10 m)
+// Visible 3D emerald beacon for the Sector 0 Gate during the final decision stage
+const gateBeacon = (() => {
+  const g = new THREE.Group();
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0x4ade80, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 1.15, 14, 18, 1, true), beamMat);
+  beam.position.y = 7;
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x4ade80, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.3, 1.55, 32), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.08;
+  g.add(beam, ring);
+  g.position.set(W.tower.gateWorld.x, 0, W.tower.gateWorld.z);
+  g.visible = false;
+  g.userData = { beamMat, ring };
+  scene.add(g);
+  return g;
+})();
+
+// Diegetic proximity markers
 const markerTex = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -172,7 +209,7 @@ const markerTex = (() => {
 const markers = [];
 for (let i = 0; i < 6; i++) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: markerTex, transparent: true, depthWrite: false, depthTest: true, fog: false, opacity: 0 }));
-  s.scale.setScalar(0.32); s.visible = false; s.renderOrder = 8;
+  s.scale.setScalar(0.34); s.visible = false; s.renderOrder = 8;
   scene.add(s); markers.push(s);
 }
 
@@ -184,9 +221,9 @@ for (let i = 0; i < 6; i++) {
   grd.addColorStop(0, 'rgba(200,225,255,0)'); grd.addColorStop(0.6, 'rgba(200,225,255,0.18)'); grd.addColorStop(1, 'rgba(225,240,255,0.75)');
   g.fillStyle = grd; g.fillRect(0, 0, N, N);
   g.strokeStyle = 'rgba(235,245,255,0.35)'; g.lineWidth = 1;
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 220; i++) {
     const a = Math.random() * Math.PI * 2, r = N * (0.36 + Math.random() * 0.2);
-    let x = N / 2 + Math.cos(a) * r, y = N / 2 + Math.sin(a) * r;
+    let x = N * 0.5 + Math.cos(a) * r, y = N * 0.5 + Math.sin(a) * r;
     g.beginPath(); g.moveTo(x, y);
     for (let k = 0; k < 5; k++) { x += Math.cos(a + (Math.random() - 0.5) * 1.6) * 9; y += Math.sin(a + (Math.random() - 0.5) * 1.6) * 9; g.lineTo(x, y); }
     g.stroke();
@@ -234,11 +271,13 @@ function newGame() {
   W.dumpsters.forEach((d) => { d.searched = false; d.refillAt = 0; });
   W.barrels.forEach((b) => b.setLit(b.lit0));
   W.valveInstalled.visible = false; W.valveSteam.active = false; W.valveInstalled.position.y = 1.2; G.crank = 0;
+  gateBeacon.visible = false;
   if (W.heatPipeMat) { W.heatPipeMat.emissive = W.heatPipeMat.emissive || new THREE.Color(); W.heatPipeMat.emissive.setHex(0x000000); }
   for (let i = 0; i < 20; i++) W.tower.update(1, false);
   setWorld('city');
   refreshMission();
   hud.el.badge.classList.add('hidden');
+  if (TOUCH) renderer.shadowMap.needsUpdate = true;
 }
 
 // =============================================================================
@@ -281,10 +320,7 @@ $('btn-drink').addEventListener('click', (e) => { e.preventDefault(); drinkTherm
 function toggleCam() { thirdPerson = !thirdPerson; $('btn-cam').classList.toggle('on', thirdPerson); $('btn-cam').title = thirdPerson ? T('cam1st') : T('cam3rd'); audio.uiClick(); }
 function toggleFlash() { flashOn = !flashOn; $('btn-flash').classList.toggle('on', flashOn); audio.uiClick(); }
 
-// QR code: drawn by main.js before the 3D world is built.
-
-// Loading. Textures keep streaming in after Start; a missing or slow file never blocks the game
-// (failed maps fall back to procedural ones). Start is enabled after all loads or 2.5 s at most.
+// Fast non-blocking load: enable Start as soon as core assets arrive or after 1.2 s max
 let loaded = false;
 const setLoaded = () => {
   if (loaded) return;
@@ -294,16 +330,18 @@ const setLoaded = () => {
   const b = $('btn-start'); b.disabled = false; b.textContent = T('btnStart');
   try {
     if (renderer.compileAsync) renderer.compileAsync(scene, camera).catch(() => {});
-  } catch (e) { /* optional shader warm-up */ }
+  } catch { /* optional shader warm-up */ }
 };
 loadingManager.onProgress = (_u, l, t) => { $('load-bar').querySelector('i').style.width = `${Math.round((l / Math.max(1, t)) * 100)}%`; };
 loadingManager.onLoad = setLoaded;
 loadingManager.onError = (url) => { console.warn('[ETHOS 0] asset failed, using fallback:', url); };
-setTimeout(setLoaded, 2500);
+setTimeout(setLoaded, 1200);
 
 $('btn-start').addEventListener('click', () => {
   if (!loaded) return;
   audio.unlock();
+  // Prime audio beds immediately so there is zero multi-second sound delay
+  audio.update(0.1, { scene: 'intro', fire: 0.15, steam: 0.15, drone: 0, wind: 0.75, indoor: false, speed: 0 });
   audio.uiClick();
   $('title').classList.add('hidden');
   newGame();
@@ -367,11 +405,15 @@ function renderTutorial() {
     const sp = document.createElement('span'); sp.textContent = d;
     r.append(kb, sp); rows.appendChild(r);
   }
+  const legTitle = document.querySelector('[data-i18n="legendTitle"]');
+  if (legTitle) legTitle.textContent = T('legendTitle');
+  hud.renderLegend();
 }
 function openTutorial() { modal = 'tutorial'; renderTutorial(); $('tutorial').classList.remove('hidden'); }
 $('btn-tut').addEventListener('click', () => { audio.uiClick(); $('tutorial').classList.add('hidden'); modal = null; input.reset(); });
 
 let dlg = null;
+let lastDlgPickAt = 0;
 function openDialogue(d) {
   dlg = d; modal = 'dialogue';
   renderDialogue();
@@ -395,13 +437,28 @@ function renderDialogue() {
 }
 function pickChoice(i) {
   if (!dlg) return;
+  const now = performance.now();
+  if (now - lastDlgPickAt < 160) return;
   const c = dlg.choices[i];
   if (!c || c.disabled) return;
+  lastDlgPickAt = now;
   audio.uiClick();
   c.pick();
 }
 function closeDialogue() { $('dialogue').classList.add('hidden'); dlg = null; modal = null; input.reset(); }
 const reply = (name, text, after) => openDialogue({ name, text, choices: [{ label: 'btnContinue', pick: () => { closeDialogue(); after && after(); } }] });
+
+// Reliable keyboard shortcuts for dialogue choices (1 / 2 / Enter) regardless of button focus
+window.addEventListener('keydown', (e) => {
+  if (modal === 'dialogue' && dlg) {
+    if (e.key === '1' || e.code === 'Digit1' || e.code === 'Numpad1') { e.preventDefault(); pickChoice(0); }
+    else if (e.key === '2' || e.code === 'Digit2' || e.code === 'Numpad2') { e.preventDefault(); pickChoice(1); }
+    else if (dlg.choices.length === 1 && (e.key === 'Enter' || e.code === 'Space')) { e.preventDefault(); pickChoice(0); }
+  } else if (modal === 'tutorial' && (e.key === 'Enter' || e.key === 'Escape')) {
+    e.preventDefault();
+    $('btn-tut').click();
+  }
+});
 
 $('btn-choice-a').addEventListener('click', () => { audio.uiClick(); $('choice').classList.add('hidden'); modal = null; goEndingA(); });
 $('btn-choice-b').addEventListener('click', () => { audio.uiClick(); $('choice').classList.add('hidden'); modal = null; goEndingB(); });
@@ -440,7 +497,7 @@ function showEnding() {
 function fade(on) { $('fx-fade').style.opacity = on ? '1' : '0'; }
 
 // =============================================================================
-// Missions
+// Missions & Radar Navigation Routes
 // =============================================================================
 function refreshMission(flash = false) {
   if (!G) return;
@@ -472,8 +529,53 @@ function objective() {
   if (m === 1) return { x: W.hogoSpot.x, z: W.hogoSpot.z };
   if (m === 2) return G.stage === 'talk' ? { x: W.kamen.root.position.x, z: W.kamen.root.position.z } : { x: W.gridSpot.x, z: W.gridSpot.z };
   if (m === 3) return G.stage === 'talk' ? { x: W.mira.root.position.x, z: W.mira.root.position.z } : { x: W.valveSpot.x, z: W.valveSpot.z };
-  if (G.gateOpen) return { x: W.tower.gateWorld.x, z: W.tower.gateWorld.z };
+  if (m === 4 || G.gateOpen) return { x: W.tower.gateWorld.x, z: W.tower.gateWorld.z };
   return null;
+}
+
+/** Builds a clear walkable dashed route on the radar (routing across bridges & depot gates). */
+function buildRadarRoute(target) {
+  if (!target || !G || G.world !== 'city') return null;
+  const px = player.pos.x, pz = player.pos.z;
+  if (Math.hypot(target.x - px, target.z - pz) < 3.2) return null;
+  const pts = [{ x: px, z: pz }];
+  const inDepot = (x, z) => x > 28 && z < -38.5;
+  const pDepot = inDepot(px, pz);
+  const tDepot = inDepot(target.x, target.z);
+
+  // Route cleanly out of the Hadzhi Dimitar depot fence gate
+  if (pDepot && !tDepot) {
+    pts.push({ x: 37.5, z: -42 }, { x: 37.5, z: -35.5 });
+  }
+
+  const last = pts[pts.length - 1];
+  const pSouth = last.z > CANAL.z2;
+  const pNorth = last.z < CANAL.z1;
+  const tSouth = target.z > CANAL.z2;
+  const tNorth = target.z < CANAL.z1;
+
+  // Route across the nearest Vladayska River bridge when crossing north <-> south
+  if ((pSouth && tNorth) || (pNorth && tSouth)) {
+    let bestBr = BRIDGES[0];
+    let bestCost = Infinity;
+    for (const b of BRIDGES) {
+      const cost = Math.abs(last.x - b.x) + Math.abs(target.x - b.x);
+      if (cost < bestCost) { bestCost = cost; bestBr = b; }
+    }
+    if (bestBr) {
+      const zEnter = pSouth ? CANAL.z2 + 2.2 : CANAL.z1 - 2.2;
+      const zExit = pSouth ? CANAL.z1 - 2.2 : CANAL.z2 + 2.2;
+      pts.push({ x: bestBr.x, z: zEnter }, { x: bestBr.x, z: zExit });
+    }
+  }
+
+  // Route cleanly into the Hadzhi Dimitar depot fence gate
+  if (!pDepot && tDepot) {
+    pts.push({ x: 37.5, z: -35.5 }, { x: 37.5, z: -42 });
+  }
+
+  pts.push({ x: target.x, z: target.z });
+  return pts;
 }
 
 function addStat(k, v) { G.stats[k] = clamp(G.stats[k] + v, 0, 100); }
@@ -506,6 +608,7 @@ function buildHogo() {
       W.kamen.root.visible = true; W.kamen.setAction('warmHands');
       G.mission = 2; G.stage = 'talk';
       refreshMission(true);
+      if (TOUCH) renderer.shadowMap.needsUpdate = true;
     },
   });
 }
@@ -524,6 +627,7 @@ function wakeGrid() {
       addStat('dignity', 15); addStat('respect', 18);
       G.mission = 3; G.stage = 'talk';
       refreshMission(true);
+      if (TOUCH) renderer.shadowMap.needsUpdate = true;
     },
   });
 }
@@ -542,14 +646,17 @@ function wagonConnected() {
       G.stats.respect = 100;
       hud.achievement('ach3', 'ach3Perk'); audio.achievement();
       G.mission = 4; G.stage = 'gate';
+      G.gateOpen = true;
+      gateBeacon.visible = true;
+      audio.gateOpen();
       refreshMission(true);
       setTimeout(() => {
         if (state !== 'play' || G.mission !== 4) return;
         openDialogue({
           name: 'sectorName', text: 'sectorText',
-          choices: [{ label: 'btnContinue', pick: () => { closeDialogue(); G.gateOpen = true; audio.gateOpen(); hud.toast(T('tGateOpen'), 'good'); refreshMission(true); } }],
+          choices: [{ label: 'btnContinue', pick: () => { closeDialogue(); hud.toast(T('tGateOpen'), 'good'); refreshMission(true); } }],
         });
-      }, 3800);
+      }, 1100);
     },
   });
 }
@@ -605,7 +712,7 @@ function searchContainer(d) {
   d.refillAt = elapsed + 110;
   G.searches++;
   audio.search();
-  let roll = Math.random();
+  const roll = Math.random();
   let loot;
   if (G.searches === 1) loot = 'kindling';
   else if (G.searches === 2) loot = 'thermos';
@@ -620,7 +727,6 @@ function searchContainer(d) {
   else if (loot === 'layer') { G.inv.layers++; hud.toast(T('tLayer'), 'good'); }
   else hud.toast(T('tNothing'));
   if (loot !== 'nothing') audio.pickup();
-  // Being seen digging through trash costs some dignity
   if (d.kind === 'dumpster' && watchedBy(9) && Math.random() < 0.6) { addStat('dignity', -4); setTimeout(() => hud.toast(T('tSearchShame'), 'warn'), 700); }
 }
 function watchedBy(r) {
@@ -650,7 +756,7 @@ function restInHogo() {
 }
 
 // =============================================================================
-// Endings
+// Endings & Crisp Sector 0 Bunker Atmosphere (Zero White Glare)
 // =============================================================================
 const cityGroups = () => [W.dyn, batch.group, W.staticRoot, sky];
 function setWorld(w) {
@@ -659,17 +765,23 @@ function setWorld(w) {
   bunker.setActive(inB);
   cityGroups().forEach((g) => { g.visible = !inB; });
   snow.points.visible = !inB;
+  gateBeacon.visible = !inB && !!(G && (G.mission === 4 || G.gateOpen));
   playerModel.root.visible = true;
   scene.environment = inB ? envBunker : envCity;
-  scene.environmentIntensity = inB ? 0.9 : 0.55;
-  scene.fog.color.setHex(inB ? 0x1b1510 : FOG_CITY);
-  scene.fog.density = inB ? 0.008 : 0.021;
-  scene.background.setHex(inB ? 0x0d0a08 : FOG_CITY);
-  hemi.intensity = inB ? 0.2 : 0.55;
+  scene.environmentIntensity = inB ? 0.30 : 0.55;
+  renderer.toneMappingExposure = inB ? 0.82 : 1.05;
+  scene.fog.color.setHex(inB ? 0x16120e : FOG_CITY);
+  scene.fog.density = inB ? 0.0012 : 0.021;
+  scene.background.setHex(inB ? 0x120e0b : FOG_CITY);
+  hemi.intensity = inB ? 0.32 : 0.55;
   moon.intensity = inB ? 0 : 0.62;
-  bloom.strength = inB ? 0.42 : 0.5;
+  if (bloom) {
+    bloom.strength = inB ? 0.12 : 0.46;
+    bloom.threshold = inB ? 0.96 : 0.86;
+  }
   hud.el.badge.classList.toggle('hidden', !inB);
   if (inB) hud.el.badge.textContent = T('bunkerBadge');
+  if (TOUCH) renderer.shadowMap.needsUpdate = true;
 }
 
 function goEndingA() {
@@ -694,6 +806,7 @@ function goEndingB() {
     G.ending = 'B'; G.endT = 0;
     state = 'ending';
     player.pos.set(W.tower.gateWorld.x - 1.8, 0, W.tower.gateWorld.z); player.yaw = Math.PI / 2;
+    G.gateOpen = false;
     setWorld('city');
     W.hogo.setBuild(1); W.grid.setLit(1); W.wagon.setLit(1);
     W.soupKitchen.visible = true; W.soupSteam.active = true;
@@ -702,12 +815,13 @@ function goEndingB() {
     W.kamen.root.visible = true;
     W.barrels.forEach((b) => { if (!b.lit) b.setLit(true); });
     W.walkers.forEach((w) => { w.h.root.visible = true; });
-    G.gateOpen = false;
+    gateBeacon.visible = false;
     hud.el.badge.classList.add('hidden');
     $('hud').classList.add('hidden');
     scene.fog.density = 0.012;
     const from = new THREE.Vector3(player.pos.x, 1.7, player.pos.z);
     G.orbit = { from, t: 0 };
+    if (TOUCH) renderer.shadowMap.needsUpdate = true;
     fade(false);
   }, 800);
 }
@@ -722,6 +836,7 @@ function respawn() {
     G.stats.warmth = 60; G.stats.energy = Math.max(45, G.stats.energy);
     addStat('dignity', -10);
     input.reset();
+    if (TOUCH) renderer.shadowMap.needsUpdate = true;
     fade(false);
   }, 700);
 }
@@ -782,7 +897,7 @@ function gatherInteractions() {
   if (m <= 3 && G.stage === 'collect') {
     for (const id of PARTS[m]) {
       const p = W.parts[id];
-      if (!p.collected) add({ id: 'part:' + id, x: p.x, z: p.z, r: 2.4, text: `${T('actCollect')}: ${T(p.key)}`, short: T('actCollect'), hold: 0.5, run: () => collectPart(p), mark: true });
+      if (!p.collected) add({ id: 'part:' + id, x: p.x, z: p.z, r: 2.5, text: `${T('actCollect')}: ${T(p.key)}`, short: T('actCollect'), hold: 0.5, run: () => collectPart(p), mark: true });
     }
   }
   for (const s of W.thermosSets) if (!s.taken) add({ id: s.id, x: s.x, z: s.z, r: 1.9, text: T('actTake'), run: () => { s.taken = true; s.consumable.visible = false; s.emitter.active = false; G.inv.thermos++; audio.pickup(); hud.toast(T('tThermos'), 'good'); }, mark: true });
@@ -808,7 +923,7 @@ function gatherInteractions() {
   }
   if (m === 3 && G.stage === 'talk') add({ id: 'mira', x: W.mira.root.position.x, z: W.mira.root.position.z, r: 2.6, text: T('actTalkMira'), run: talkMira, mark: true });
   if (m === 3 && G.stage === 'build') add({ id: 'crank', x: W.valveSpot.x, z: W.valveSpot.z, r: 2.0, text: T('actCrank'), crank: true, mark: true });
-  if (G.gateOpen) add({ id: 'gate', x: W.tower.gateWorld.x, z: W.tower.gateWorld.z, r: 3.4, text: T('actGate'), run: () => { modal = 'choice'; $('choice').classList.remove('hidden'); audio.dialogue(); }, mark: true });
+  if (G.gateOpen || m === 4) add({ id: 'gate', x: W.tower.gateWorld.x, z: W.tower.gateWorld.z, r: 3.8, text: T('actGate'), run: () => { modal = 'choice'; $('choice').classList.remove('hidden'); audio.dialogue(); }, mark: true });
   return list;
 }
 
@@ -863,30 +978,31 @@ function updateInteraction(dt, list) {
   hud.setPrompt({ text: target.text, short: target.short, hold: !!(target.hold || target.crank), disabled: target.disabled, progress }, TOUCH);
 }
 
-function updateMarkers(list) {
-  const items = gatherMarkerTargets(list);
+function updateMarkers() {
+  const items = gatherMarkerTargets();
   for (let i = 0; i < markers.length; i++) {
     const s = markers[i], it = items[i];
     if (!it) { s.visible = false; continue; }
     s.visible = true;
     s.position.set(it.x, it.y + 0.06 * Math.sin(elapsed * 2 + i), it.z);
-    s.material.opacity = clamp(1 - (it.d - 2.5) / 7.5, 0, 0.85);
+    s.material.opacity = clamp(1 - (it.d - 2.5) / ((it.maxD || 12) - 2.5), 0, 0.9);
   }
 }
 function gatherMarkerTargets() {
   if (!G || G.world !== 'city' || state !== 'play') return [];
   const out = [];
   const P = player.pos;
-  const push = (x, y, z) => { const d = Math.hypot(x - P.x, z - P.z); if (d < 10 && d > 1.2) out.push({ x, y, z, d }); };
+  const push = (x, y, z, maxD = 13) => { const d = Math.hypot(x - P.x, z - P.z); if (d < maxD && d > 1.2) out.push({ x, y, z, d, maxD }); };
   const m = G.mission;
-  if (m <= 3 && G.stage === 'collect') for (const id of PARTS[m]) { const p = W.parts[id]; if (!p.collected) push(p.x, 1.2, p.z); }
-  for (const s of W.thermosSets) if (!s.taken) push(s.x, 1.05, s.z);
-  for (const d of W.dumpsters) if (!d.searched) push(d.x, 1.75, d.z);
-  if (m === 1 && G.stage === 'build') push(W.hogoSpot.x, 1.4, W.hogoSpot.z);
-  if (m === 2 && G.stage === 'talk' && W.kamen.root.visible) push(W.kamen.root.position.x, 2.1, W.kamen.root.position.z);
-  if (m === 2 && G.stage === 'build') push(W.gridSpot.x, 1.6, W.gridSpot.z);
-  if (m === 3 && G.stage === 'talk') push(W.mira.root.position.x, 2.1, W.mira.root.position.z);
-  if (m === 3 && G.stage === 'build') push(W.valveSpot.x, 1.9, W.valveSpot.z);
+  if (m <= 3 && G.stage === 'collect') for (const id of PARTS[m]) { const p = W.parts[id]; if (!p.collected) push(p.x, 1.25, p.z, 18); }
+  for (const s of W.thermosSets) if (!s.taken) push(s.x, 1.05, s.z, 10);
+  for (const d of W.dumpsters) if (!d.searched) push(d.x, 1.75, d.z, 10);
+  if (m === 1 && G.stage === 'build') push(W.hogoSpot.x, 1.45, W.hogoSpot.z, 18);
+  if (m === 2 && G.stage === 'talk' && W.kamen.root.visible) push(W.kamen.root.position.x, 2.1, W.kamen.root.position.z, 16);
+  if (m === 2 && G.stage === 'build') push(W.gridSpot.x, 1.7, W.gridSpot.z, 20);
+  if (m === 3 && G.stage === 'talk') push(W.mira.root.position.x, 2.1, W.mira.root.position.z, 16);
+  if (m === 3 && G.stage === 'build') push(W.valveSpot.x, 1.9, W.valveSpot.z, 18);
+  if (m === 4 || G.gateOpen) push(W.tower.gateWorld.x, 2.2, W.tower.gateWorld.z, 28);
   out.sort((a, b) => a.d - b.d);
   return out;
 }
@@ -981,19 +1097,29 @@ function updateDrones(dt, t) {
 }
 
 // =============================================================================
-// Humans (NPC animation, breath)
+// Humans (NPC animation & mobile distance LOD)
 // =============================================================================
 const tmpV = new THREE.Vector3();
 const breathVel = new THREE.Vector3();
+const MAX_ANIM_D2 = TOUCH ? 34 * 34 : 60 * 60;
+const HALF_RATE_D2 = 15 * 15;
+const BREATH_D2 = TOUCH ? 12 * 12 : 22 * 22;
+
 function animHuman(h, dt, t, speed = 0) {
   if (!h.root.visible) return;
   const d2 = h.root.position.distanceToSquared(camera.position);
-  if (d2 > 60 * 60) return;
+  if (d2 > MAX_ANIM_D2) return;
+  if (TOUCH && d2 > HALF_RATE_D2) {
+    h._skip = !h._skip;
+    if (h._skip) return;
+    h.update(dt * 2, speed, t);
+    return;
+  }
   h.update(dt, speed, t);
-  if (G && G.world === 'city' && d2 < 22 * 22) {
+  if (G && G.world === 'city' && d2 < BREATH_D2) {
     h._breath = (h._breath ?? Math.random() * 3) - dt;
     if (h._breath <= 0) {
-      h._breath = 2.6 + Math.random() * 1.4;
+      h._breath = (TOUCH ? 3.8 : 2.6) + Math.random() * 1.4;
       h.mouthWorld(tmpV);
       const yaw = h.root.rotation.y;
       breathVel.set(Math.sin(yaw) * 0.35, 0.05, Math.cos(yaw) * 0.35);
@@ -1001,9 +1127,9 @@ function animHuman(h, dt, t, speed = 0) {
     }
   }
 }
+
 function updateNPCs(dt, t) {
   for (const b of W.barrels) for (const h of b.people) animHuman(h, dt, t);
-  // Kamen & Mira turn toward the player when they're close
   for (const h of [W.kamen, W.mira]) {
     if (!h.root.visible) continue;
     const dx = player.pos.x - h.root.position.x, dz = player.pos.z - h.root.position.z;
@@ -1092,7 +1218,7 @@ function updatePlayer(dt, control) {
   return { moving: player.speed > 0.35, sprint: sprint && player.speed > 2.2 };
 }
 
-function updateCamera(dt) {
+function updateCamera() {
   const bobAmt = clamp(player.speed / 1.6, 0, 1.4);
   const bobY = Math.sin(player.bob * 2) * 0.032 * bobAmt;
   const bobX = Math.cos(player.bob) * 0.018 * bobAmt;
@@ -1108,7 +1234,6 @@ function updateCamera(dt) {
     const dirX = -Math.sin(player.yaw) * cp, dirY = sp, dirZ = -Math.cos(player.yaw) * cp;
     const rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
     let dist = 3.1;
-    // pull in when a wall is behind the player
     for (let d = 0.6; d <= 3.1; d += 0.25) {
       const x = camTarget.x - dirX * d + rx * 0.45, z = camTarget.z - dirZ * d + rz * 0.45;
       if (G.world === 'city' ? blockedAt(x, z) : (x < bunker.bounds.minX || x > bunker.bounds.maxX || z < bunker.bounds.minZ || z > bunker.bounds.maxZ)) { dist = Math.max(0.6, d - 0.3); break; }
@@ -1148,7 +1273,7 @@ function updateEndingB(dt) {
 // =============================================================================
 let lastT = performance.now();
 const clock = { getDelta() { const n = performance.now(); const d = (n - lastT) / 1000; lastT = n; return d; } };
-let hudTimer = 0, radarTimer = 0;
+let hudTimer = 0, radarTimer = 0, shadowFrame = 0;
 let fpsAcc = 0, fpsN = 0, fpsEl = null;
 if (DEBUG) { fpsEl = document.createElement('div'); fpsEl.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99;font:12px monospace;color:#9f9;background:#000a;padding:4px 6px;pointer-events:none'; document.body.appendChild(fpsEl); }
 
@@ -1157,6 +1282,7 @@ function frame() {
   requestAnimationFrame(frame);
   try { step(); } catch (e) { if (frameErr++ < 3) console.error('[ETHOS 0] frame error', e); }
 }
+
 function step() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
@@ -1187,7 +1313,12 @@ function step() {
   if (!G || G.world === 'city') {
     for (const u of W.updaters) u(dt, t);
     droneNear = updateDrones(dt, t);
-    W.tower.update(dt, G ? G.gateOpen : false);
+    W.tower.update(dt, G ? (G.gateOpen || G.mission === 4) : false);
+    if (gateBeacon.visible) {
+      const p = 0.5 + 0.5 * Math.sin(t * 3.4);
+      gateBeacon.userData.beamMat.opacity = 0.15 + p * 0.16;
+      gateBeacon.userData.ring.scale.setScalar(0.92 + p * 0.24);
+    }
   }
   if (!G) updateNPCs(dt, t);
 
@@ -1213,17 +1344,15 @@ function step() {
       if (!modal) {
         const list = gatherInteractions();
         if (!G.cine) updateInteraction(dt, list); else hud.setPrompt(null, TOUCH);
-        updateMarkers(list);
+        updateMarkers();
       } else { hud.setPrompt(null, TOUCH); markers.forEach((m) => { m.visible = false; }); }
-      updateCamera(dt);
+      updateCamera();
       if (G.cine) applyCine(dt);
       if (G.resting > 0) G.resting -= dt;
-      // Ending A: when Dignity is gone, the sanctuary closes around you
       if (G.world === 'bunker' && G.ending === 'A' && !modal) {
         G.endT += dt;
         if (G.stats.dignity <= 0 || G.endT > 75) { state = 'ending'; showEnding(); }
       }
-      // Player breath in the cold (1st person)
       if (G.world === 'city' && !thirdPerson && !G.cine) {
         player.breathT -= dt;
         if (player.breathT <= 0) {
@@ -1236,17 +1365,21 @@ function step() {
     } else if (state === 'ending') {
       markers.forEach((m) => { m.visible = false; });
       if (G.ending === 'B' && G.orbit) updateEndingB(dt);
-      else if (G.ending === 'A') { updateCamera(dt); }
+      else if (G.ending === 'A') updateCamera();
     }
   }
 
   // Flashlight
   flash.intensity = damp(flash.intensity, flashOn && state === 'play' ? 34 : 0, 12, dt);
 
-  // Moon shadow camera follows the action
+  // Moon shadow camera follows the action (throttled on phones to save mobile GPU bandwidth)
   const focus = G && state !== 'title' ? (G.ending === 'B' && G.orbit ? new THREE.Vector3(-8, 0, -8) : player.pos) : new THREE.Vector3(-4, 0, 4);
   moon.target.position.copy(focus);
   moon.position.copy(focus).addScaledVector(MOON_DIR, 60);
+  if (TOUCH && (!G || G.world === 'city')) {
+    shadowFrame = (shadowFrame + 1) % 6;
+    if (shadowFrame === 0) renderer.shadowMap.needsUpdate = true;
+  }
   sky.position.copy(camera.position);
 
   // FX, lights, snow
@@ -1272,19 +1405,21 @@ function step() {
       const warmZone = G.world === 'bunker' || heat.warm > 0.5;
       hud.setZone(heat.zone, G.world === 'bunker' ? 'tempBunker' : warmZone ? 'tempWarm' : 'tempCold', warmZone);
       $('fx-frost').style.opacity = G.world === 'city' ? String(clamp((35 - G.stats.warmth) / 35, 0, 1) * 0.92) : '0';
-      $('fx-warm').style.opacity = String(G.world === 'city' ? G.warming * 0.9 : 0.35);
+      $('fx-warm').style.opacity = String(G.world === 'city' ? G.warming * 0.9 : 0.06);
       $('crosshair').style.display = !thirdPerson && !TOUCH && !modal && !G.cine ? 'block' : 'none';
     }
     const heading = -player.yaw;
-    hud.updateCompass(heading, player.pos.x, player.pos.z, objective());
+    const obj = objective();
+    hud.updateCompass(heading, player.pos.x, player.pos.z, obj);
     radarTimer -= dt;
-    if (radarTimer <= 0) { radarTimer = 1 / 20; drawRadar(heading); }
+    if (radarTimer <= 0) { radarTimer = TOUCH ? 1 / 15 : 1 / 20; drawRadar(heading, obj); }
     G.alert = Math.max(0, G.alert - dt * 0.8);
     $('fx-alert').style.opacity = String(G.alert);
   }
 
   renderer.info.reset();
-  composer.render(dt);
+  if (composer) composer.render(dt);
+  else renderer.render(scene, camera);
   input.endFrame();
 
   if (DEBUG) {
@@ -1293,25 +1428,43 @@ function step() {
   }
 }
 
-function drawRadar(heading) {
+function drawRadar(heading, target) {
   const dyn = [];
+  const gatePhase = G.world === 'city' && (G.mission === 4 || G.gateOpen);
   if (G.world === 'city') {
     for (const b of W.barrels) if (b.lit) dyn.push({ kind: 'fire', x: b.x, z: b.z });
     for (const v of W.vents) dyn.push({ kind: 'vent', x: v.x, z: v.z });
     const rk = G.perk2 ? 0.7 : 1;
     for (const d of W.drones) { dyn.push({ kind: 'scan', x: d.g.position.x, z: d.g.position.z, r: d.scanR * rk }); dyn.push({ kind: 'drone', x: d.g.position.x, z: d.g.position.z }); }
-    dyn.push({ kind: 'site', x: W.map.hogo.x, z: W.map.hogo.z, color: '#ffb25a', lit: G.perk1 });
-    dyn.push({ kind: 'site', x: W.map.grid.x, z: W.map.grid.z, color: '#ffb25a', lit: G.perk2 });
-    dyn.push({ kind: 'site', x: W.map.wagon.x, z: W.map.wagon.z, color: '#ffb25a', lit: G.perk3 });
-    dyn.push({ kind: 'site', x: W.map.tower.x, z: W.map.tower.z, color: G.gateOpen ? '#7fd6b4' : '#8fc6ff', lit: G.gateOpen });
+
+    // Distinct markers for all uncollected parts of the active mission
+    if (G.mission <= 3 && G.stage === 'collect') {
+      for (const id of PARTS[G.mission]) {
+        const p = W.parts[id];
+        if (!p.collected) dyn.push({ kind: 'part', x: p.x, z: p.z });
+      }
+    }
+
+    // Assembly sites & built shelters
+    dyn.push({ kind: 'site', x: W.map.hogo.x, z: W.map.hogo.z, color: '#ffb25a', lit: G.perk1, active: G.mission === 1 && G.stage === 'build' });
+    dyn.push({ kind: 'site', x: W.map.grid.x, z: W.map.grid.z, color: '#ffb25a', lit: G.perk2, active: G.mission === 2 && G.stage === 'build' });
+    dyn.push({ kind: 'site', x: W.map.wagon.x, z: W.map.wagon.z, color: '#ffb25a', lit: G.perk3, active: G.mission === 3 && G.stage === 'build' });
+
+    if (gatePhase) {
+      dyn.push({ kind: 'gate', x: W.tower.gateWorld.x, z: W.tower.gateWorld.z });
+    } else {
+      dyn.push({ kind: 'site', x: W.map.tower.x, z: W.map.tower.z, color: '#8fc6ff', lit: false, active: false });
+    }
+
     if (W.kamen.root.visible) dyn.push({ kind: 'npc', x: W.kamen.root.position.x, z: W.kamen.root.position.z, color: '#d9e4c8' });
     if (W.mira.root.visible) dyn.push({ kind: 'npc', x: W.mira.root.position.x, z: W.mira.root.position.z, color: '#c8d4ff' });
   }
-  const route = G.routeMarked && G.mission === 3 ? [
-    { x: W.mira.root.position.x, z: W.mira.root.position.z }, { x: 22, z: 6 }, { x: 22, z: -3 }, { x: 26, z: -20 }, { x: 37.5, z: -36 }, { x: 37.5, z: -42 },
-    W.parts.valve.collected ? null : { x: W.parts.valve.x, z: W.parts.valve.z }, W.parts.cable.collected ? null : { x: W.parts.cable.x, z: W.parts.cable.z }, { x: W.valveSpot.x, z: W.valveSpot.z },
-  ].filter(Boolean) : null;
-  hud.drawRadar({ px: player.pos.x, pz: player.pos.z, heading, range: G.world === 'bunker' ? 20 : 55, dyn, target: objective(), route });
+  const route = buildRadarRoute(target);
+  hud.drawRadar({
+    px: player.pos.x, pz: player.pos.z, heading,
+    range: G.world === 'bunker' ? 20 : 55,
+    dyn, target, route, gateRoute: gatePhase,
+  });
 }
 
 // =============================================================================
@@ -1323,7 +1476,7 @@ function onResize() {
   camera.fov = w < h ? 78 : TOUCH ? 72 : 68;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
-  composer.setSize(w, h);
+  if (composer) composer.setSize(w, h);
 }
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', () => setTimeout(onResize, 200));
